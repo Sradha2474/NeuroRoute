@@ -17,7 +17,7 @@ export function formatCount(value: number | null | undefined): string {
 }
 
 export function formatLabel(value: string): string {
-  const text = value.replaceAll("_", " ");
+  const text = value.replaceAll("_", " ").replace(/\bllm\b/, "LLM");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 

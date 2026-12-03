@@ -10,5 +10,6 @@ describe("formatters", () => {
 
   it("humanizes enum values", () => {
     expect(formatLabel("high_accuracy")).toBe("High accuracy");
+    expect(formatLabel("small_llm")).toBe("Small LLM");
   });
 });
