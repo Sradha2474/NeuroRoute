@@ -1,0 +1,12 @@
+# Core runtime dependencies (Python 3.11+).
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+pydantic>=2.9,<3
+pydantic-settings>=2.5,<3
+python-dotenv>=1.0,<2
+python-multipart>=0.0.18
+sqlalchemy>=2.0,<3
+networkx>=3.3,<4
+scikit-learn>=1.5,<2
+# PyMuPDF is AGPL-3.0 / commercial dual-licensed. See docs/architecture.md.
+pymupdf>=1.25,<2

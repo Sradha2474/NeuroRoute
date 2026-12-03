@@ -1,0 +1,65 @@
+{
+  "name": "sample_queries",
+  "provenance": "test_fixture",
+  "note": "Hand-written starter fixtures. NOT a benchmark: too small, and no results exist for it.",
+  "items": [
+    {
+      "id": "gk-01",
+      "category": "general_knowledge",
+      "query": "What is the chemical symbol for gold?",
+      "expected_answer": "Au",
+      "grading": "exact_match",
+      "attachments": []
+    },
+    {
+      "id": "gk-02",
+      "category": "general_knowledge",
+      "query": "Which planet is closest to the Sun?",
+      "expected_answer": "Mercury",
+      "grading": "contains",
+      "attachments": []
+    },
+    {
+      "id": "math-01",
+      "category": "math",
+      "query": "What is 17 * 24 + 9?",
+      "expected_answer": "417",
+      "grading": "numeric",
+      "attachments": []
+    },
+    {
+      "id": "math-02",
+      "category": "math",
+      "query": "What is the compound amount on 10000 at 5% per year for 3 years, compounded annually?",
+      "expected_answer": "11576.25",
+      "grading": "numeric",
+      "attachments": []
+    },
+    {
+      "id": "doc-01",
+      "category": "document_qa",
+      "query": "According to the attached document, what is the main conclusion?",
+      "expected_answer": null,
+      "grading": "manual",
+      "attachments": [],
+      "requires_fixture": "TODO: add a self-authored PDF"
+    },
+    {
+      "id": "reason-01",
+      "category": "complex_reasoning",
+      "query": "All bloops are razzies and all razzies are lazzies. Are all bloops necessarily lazzies? Answer yes or no.",
+      "expected_answer": "yes",
+      "grading": "exact_match",
+      "attachments": []
+    },
+    {
+      "id": "mm-01",
+      "category": "multimodal",
+      "query": "How many circles are in the attached image?",
+      "expected_answer": null,
+      "grading": "manual",
+      "attachments": [],
+      "requires_fixture": "TODO: add a self-made image"
+    }
+  ]
+}

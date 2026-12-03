@@ -1,0 +1,7 @@
+# Heavy / optional AI dependencies. NOT needed for Phase 0.
+# Install when starting Phase 2 (providers) and Phase 4 (retrieval):
+#   pip install -r requirements-ai.txt
+# sentence-transformers pulls in PyTorch (a large download).
+litellm>=1.50,<2
+faiss-cpu>=1.9,<2
+sentence-transformers>=3.2
