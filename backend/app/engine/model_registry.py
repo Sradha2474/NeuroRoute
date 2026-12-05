@@ -1,4 +1,4 @@
-"""In-memory catalogue of available models with health tracking."""
+"""In-memory catalogue of available models with health tracking and fault injection."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ class ModelRegistry:
     def __init__(self, providers: dict[str, LLMProvider]) -> None:
         self._providers = providers
         self._unavailable: dict[str, str] = {}
+        self._fault_once: set[str] = set()
 
     def list_models(self) -> list[ModelInfo]:
         result: list[ModelInfo] = []
@@ -22,6 +23,9 @@ class ModelRegistry:
 
     def get(self, model_id: str) -> LLMProvider:
         return self._providers[model_id]
+
+    def has_model(self, model_id: str) -> bool:
+        return model_id in self._providers
 
     def find_by_tier(self, tier: ModelTier, only_available: bool = True) -> list[ModelInfo]:
         return [
@@ -37,6 +41,20 @@ class ModelRegistry:
 
     def reset_availability(self) -> None:
         self._unavailable.clear()
+        self._fault_once.clear()
+
+    def inject_fault_once(self, model_id: str) -> None:
+        if model_id in self._providers:
+            self._fault_once.add(model_id)
+
+    def consume_fault_once(self, model_id: str) -> bool:
+        if model_id in self._fault_once:
+            self._fault_once.discard(model_id)
+            return True
+        return False
+
+    def pending_faults(self) -> list[str]:
+        return sorted(self._fault_once)
 
     def is_mock_only(self) -> bool:
         models = self.list_models()
