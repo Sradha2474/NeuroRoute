@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { Power, Trash2, ZapOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import MetricCard from "../components/analytics/MetricCard";
 import ChatInput from "../components/chat/ChatInput";
 import ChatMessage from "../components/chat/ChatMessage";
 import ErrorState from "../components/common/ErrorState";
@@ -8,31 +10,105 @@ import HeroSection from "../components/layout/HeroSection";
 import WorkflowGraph from "../components/workflow/WorkflowGraph";
 import { useExecution } from "../hooks/useExecution";
 import { useWorkflowStream } from "../hooks/useWorkflowStream";
-import { listModels } from "../services/executionService";
+import {
+  getExecutionStats,
+  injectModelFaultOnce,
+  listModels,
+  listUploads,
+  setModelAvailability,
+  type ExecutionStats,
+} from "../services/executionService";
+import type { AttachmentRef, ExecutionResponse, QueryRequest } from "../types/execution";
 import type { ModelInfo } from "../types/models";
-import { formatCost, formatLabel } from "../utils/formatters";
+import { formatCost, formatDuration, formatLabel } from "../utils/formatters";
 
 export default function Playground() {
   const { execution, loading, error, run, refresh } = useExecution();
-  const stream = useWorkflowStream(
-    execution?.execution_id ?? null,
-    execution?.workflow ?? null,
-    refresh,
-  );
+  const [thread, setThread] = useState<ExecutionResponse[]>([]);
+  const [useThreadContext, setUseThreadContext] = useState(true);
+  const [recentFiles, setRecentFiles] = useState<AttachmentRef[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const [armedFaults, setArmedFaults] = useState<Record<string, boolean>>({});
+  const [stats, setStats] = useState<ExecutionStats | null>(null);
+
   const workspaceRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
+  const loadMeta = useCallback(() => {
     listModels()
       .then((res) => setModels(res.items))
       .catch(() => setModels([]));
+    listUploads()
+      .then((res) =>
+        setRecentFiles(
+          res.items.map((u) => ({ file_id: u.file_id, kind: u.kind, filename: u.filename })),
+        ),
+      )
+      .catch(() => {});
+    getExecutionStats()
+      .then(setStats)
+      .catch(() => setStats(null));
   }, []);
+
+  useEffect(() => {
+    loadMeta();
+  }, [loadMeta]);
+
+  const handleCompleted = useCallback(
+    async (executionId: string) => {
+      await refresh(executionId);
+      setArmedFaults({});
+      loadMeta();
+    },
+    [refresh, loadMeta],
+  );
+
+  const stream = useWorkflowStream(
+    execution?.execution_id ?? null,
+    execution?.workflow ?? null,
+    handleCompleted,
+  );
+
+  // Append completed executions into the visible session thread without duplicating IDs.
+  useEffect(() => {
+    if (!execution || execution.status === "queued" || execution.status === "running") return;
+    setThread((prev) => {
+      const exists = prev.some((item) => item.execution_id === execution.execution_id);
+      return exists
+        ? prev.map((item) => (item.execution_id === execution.execution_id ? execution : item))
+        : [execution, ...prev];
+    });
+  }, [execution]);
+
+  async function handleRun(req: QueryRequest): Promise<boolean> {
+    let contextStr: string | null = null;
+    if (useThreadContext && thread.length > 0) {
+      const recent = [...thread].slice(0, 3).reverse();
+      contextStr = recent
+        .filter((t) => t.answer)
+        .map((t) => `User: ${t.query}\nAssistant: ${t.answer}`)
+        .join("\n\n")
+        .slice(0, 3800);
+    }
+    return run({ ...req, conversation_context: contextStr });
+  }
+
+  async function toggleModel(model: ModelInfo) {
+    await setModelAvailability(model.model_id, !model.available);
+    loadMeta();
+  }
+
+  async function armFault(modelId: string) {
+    await injectModelFaultOnce(modelId);
+    setArmedFaults((prev) => ({ ...prev, [modelId]: true }));
+  }
 
   function focusWorkspace() {
     workspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     setTimeout(() => inputRef.current?.focus(), 250);
   }
+
+  const displayed = execution ?? thread[0] ?? null;
 
   return (
     <div className="min-h-screen bg-canvas">
@@ -43,33 +119,70 @@ export default function Playground() {
           <div
             ref={workspaceRef}
             id="playground-workspace"
-            className="flex flex-wrap items-end justify-between gap-2"
+            className="flex flex-wrap items-end justify-between gap-4"
           >
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-ink">
-                AI Playground
-              </h1>
+              <h1 className="text-2xl font-semibold tracking-tight text-ink">AI Playground</h1>
               <p className="mt-1 text-sm text-muted">
-                Send a prompt to dynamically plan, execute, and verify an inference DAG.
+                Send a prompt to dynamically plan, execute, verify, and cache an inference DAG.
               </p>
             </div>
+            {thread.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setThread([])}
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs text-muted hover:text-ink"
+              >
+                <Trash2 className="size-3.5" /> Clear thread ({thread.length})
+              </button>
+            )}
           </div>
+
+          {stats && stats.total_executions > 0 && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <MetricCard label="Total runs" value={String(stats.total_executions)} />
+              <MetricCard
+                label="Verified passed"
+                value={`${stats.verified_passed}/${stats.total_executions}`}
+              />
+              <MetricCard
+                label="Est. savings vs Large"
+                value={formatCost(stats.estimated_savings_usd)}
+              />
+              <MetricCard label="Avg latency" value={formatDuration(stats.mean_latency_ms)} />
+            </div>
+          )}
 
           <div className="grid items-start gap-6 lg:grid-cols-12">
             <div className="space-y-4 lg:col-span-5">
-              <ChatInput disabled={loading} onSubmit={run} inputRef={inputRef} />
+              <ChatInput
+                disabled={loading}
+                onSubmit={handleRun}
+                inputRef={inputRef}
+                recentFiles={recentFiles}
+                onUploaded={(ref) =>
+                  setRecentFiles((prev) =>
+                    [ref, ...prev.filter((p) => p.file_id !== ref.file_id)].slice(0, 5),
+                  )
+                }
+                hasThread={thread.length > 0}
+                useThreadContext={useThreadContext}
+                onToggleThreadContext={setUseThreadContext}
+              />
 
               {models.length > 0 && (
                 <section className="panel space-y-3">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-medium text-muted">Registered models</h2>
-                    <span className="text-xs text-muted">{models.length} active</span>
+                    <h2 className="text-xs font-medium text-muted">
+                      Registered models &amp; fault testing
+                    </h2>
+                    <span className="text-xs text-muted">{models.length} configured</span>
                   </div>
                   <div className="space-y-2">
                     {models.map((m) => (
                       <div
                         key={m.model_id}
-                        className="flex items-center justify-between rounded-lg border border-line bg-canvas px-3 py-2 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs"
                       >
                         <div className="min-w-0">
                           <div className="truncate font-mono font-medium text-ink">
@@ -81,17 +194,34 @@ export default function Playground() {
                               ` · ${formatCost(m.input_cost_per_1k_usd)}/1K`}
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                            m.is_mock
-                              ? "border-warn/30 bg-warn/10 text-warn"
-                              : m.available
-                                ? "border-good/30 bg-good/10 text-good"
-                                : "border-bad/30 bg-bad/10 text-bad"
-                          }`}
-                        >
-                          {m.is_mock ? "Mock" : m.available ? "Ready" : "Offline"}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            title="Trigger a 1-time mid-flight failure on next call to test auto-escalation"
+                            disabled={!m.available || armedFaults[m.model_id]}
+                            onClick={() => armFault(m.model_id)}
+                            className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors disabled:opacity-50 ${
+                              armedFaults[m.model_id]
+                                ? "border-warn/40 bg-warn/10 text-warn"
+                                : "border-line text-muted hover:text-ink"
+                            }`}
+                          >
+                            <ZapOff className="size-3" />
+                            {armedFaults[m.model_id] ? "Armed" : "Fault next"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleModel(m)}
+                            className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                              m.available
+                                ? "border-good/30 bg-good/10 text-good hover:border-bad/40 hover:text-bad"
+                                : "border-bad/40 bg-bad/10 text-bad hover:border-good/40 hover:text-good"
+                            }`}
+                          >
+                            <Power className="size-3" />
+                            {m.is_mock ? "Mock" : m.available ? "Ready" : "Offline"}
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -103,8 +233,18 @@ export default function Playground() {
               {loading && <LoadingState label="Planning and executing workflow…" />}
               {error && <ErrorState message={error} />}
               {stream.state === "error" && <ErrorState message="Workflow stream disconnected." />}
-              {execution && <ChatMessage execution={execution} />}
-              <WorkflowGraph graph={stream.graph} />
+              {displayed && <ChatMessage execution={displayed} />}
+              <WorkflowGraph graph={stream.graph ?? displayed?.workflow ?? null} />
+              {thread.length > 1 && (
+                <section className="space-y-3">
+                  <h2 className="text-xs font-medium text-muted">
+                    Earlier in this thread ({thread.length - 1})
+                  </h2>
+                  {thread.slice(1).map((item) => (
+                    <ChatMessage key={item.execution_id} execution={item} />
+                  ))}
+                </section>
+              )}
             </div>
           </div>
         </main>
