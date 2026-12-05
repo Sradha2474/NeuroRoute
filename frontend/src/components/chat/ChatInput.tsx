@@ -8,6 +8,11 @@ interface Props {
   disabled: boolean;
   onSubmit: (request: QueryRequest) => Promise<boolean>;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
+  recentFiles?: AttachmentRef[];
+  onUploaded?: (attachment: AttachmentRef) => void;
+  hasThread?: boolean;
+  useThreadContext?: boolean;
+  onToggleThreadContext?: (enabled: boolean) => void;
 }
 
 const SAMPLE_PROMPTS = [
@@ -23,7 +28,16 @@ const SAMPLE_PROMPTS = [
   { label: "Capital of India", text: "What is the capital of India?" },
 ];
 
-export default function ChatInput({ disabled, onSubmit, inputRef }: Props) {
+export default function ChatInput({
+  disabled,
+  onSubmit,
+  inputRef,
+  recentFiles = [],
+  onUploaded,
+  hasThread = false,
+  useThreadContext = false,
+  onToggleThreadContext,
+}: Props) {
   const [query, setQuery] = useState("");
   const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
   const [budget, setBudget] = useState<BudgetSettings>({
@@ -87,8 +101,25 @@ export default function ChatInput({ disabled, onSubmit, inputRef }: Props) {
         onKeyDown={handleKeyDown}
       />
 
-      <FileUpload attachments={attachments} onChange={setAttachments} />
+      <FileUpload
+        attachments={attachments}
+        recentFiles={recentFiles}
+        onChange={setAttachments}
+        onUploaded={onUploaded}
+      />
       <BudgetSelector value={budget} onChange={setBudget} />
+
+      {hasThread && onToggleThreadContext && (
+        <label className="flex cursor-pointer items-center justify-between rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
+          <span className="text-muted">Include previous thread turns as follow-up context</span>
+          <input
+            type="checkbox"
+            className="accent-sky-400"
+            checked={useThreadContext}
+            onChange={(e) => onToggleThreadContext(e.target.checked)}
+          />
+        </label>
+      )}
 
       <div className="flex items-center justify-between border-t border-line pt-4">
         <span className="text-xs text-muted">Press Ctrl + Enter to run</span>
