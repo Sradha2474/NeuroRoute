@@ -27,9 +27,9 @@ def get_execution(execution_id: str, session: Session = Depends(get_session)) ->
     return execution_service.require_execution(session, execution_id)
 
 
-@router.post("/{execution_id}/feedback", status_code=501)
+@router.post("/{execution_id}/feedback")
 def post_feedback(
     execution_id: str, feedback: FeedbackRequest, session: Session = Depends(get_session)
-) -> None:
+) -> dict:
     execution_service.require_execution(session, execution_id)
-    feedback_service.submit_feedback()
+    return feedback_service.submit_feedback(session, execution_id, feedback)

@@ -7,9 +7,9 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.constants import APP_VERSION
 from app.db.database import get_session
+from app.engine.model_registry import model_registry
 
 router = APIRouter(tags=["health"])
 
@@ -30,5 +30,5 @@ def health(session: Session = Depends(get_session)) -> HealthResponse:
         service="neuroroute",
         version=APP_VERSION,
         database="ok",
-        mock_execution=get_settings().enable_mock_execution,
+        mock_execution=model_registry.is_mock_only(),
     )

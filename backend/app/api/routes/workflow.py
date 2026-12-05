@@ -16,7 +16,7 @@ def stream_execution(
 ) -> StreamingResponse:
     execution = execution_service.require_execution(session, execution_id)
     return StreamingResponse(
-        execution_service.replay_events(execution),
+        execution_service.stream_events(execution),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
