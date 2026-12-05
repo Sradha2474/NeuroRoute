@@ -33,6 +33,7 @@ from app.engine.graph_executor import (
 )
 from app.engine.input_analyzer import AnalysisResult, analyze_input
 from app.engine.model_registry import ModelRegistry, model_registry
+from app.engine.response_cache import lookup_verified_cache
 from app.engine.workflow_generator import generate_workflow
 from app.schemas.benchmark import Pipeline
 from app.schemas.execution import ExecutionResponse, VerificationReport
@@ -103,7 +104,12 @@ def plan_initial_execution(
 
     execution_id = uuid4().hex
     analysis = analyze_input(request)
-    complexity = estimate_complexity(request.query, analysis)
+    learned_prob = (
+        learning_engine.predict_learned_complexity(request.query, session=session)
+        if session is not None
+        else None
+    )
+    complexity = estimate_complexity(request.query, analysis, learned_prob=learned_prob)
     limits = _budget_limits(request, settings)
     models = reg.list_models()
 
@@ -161,6 +167,7 @@ async def execute_pipeline(
     existing_initial: tuple[ExecutionResponse, AnalysisResult, ComplexityEstimate, BudgetLimits]
     | None = None,
     emit_stream: bool = False,
+    defer_complete_event: bool = False,
 ) -> ExecutionResponse:
     """Run the full DAG execution, verification, and bounded escalation loop."""
     reg = registry or model_registry
@@ -180,6 +187,77 @@ async def execute_pipeline(
         stream_hub.publish(
             StreamEvent(type=StreamEventType.EXECUTION_STARTED, execution_id=execution_id)
         )
+
+    # Serve identical standalone verified live queries from cache at zero cost/latency.
+    if (
+        pipeline_override is None
+        and not request.attachments
+        and not request.conversation_context
+        and not reg.pending_faults()
+    ):
+        cached = lookup_verified_cache(session, request.query, request.optimization_mode)
+        if cached is not None:
+            cache_node = WorkflowNode(
+                node_id="cache",
+                node_type=NodeType.AGGREGATION,
+                component_id="verified-response-cache",
+                input_refs=["request.query"],
+                output_refs=["cache.answer"],
+                status=NodeStatus.COMPLETED,
+                duration_ms=0.5,
+                cost_usd=0.0,
+            )
+            cache_graph = WorkflowGraph(
+                workflow_id=uuid4().hex,
+                nodes=[cache_node],
+                edges=[],
+                optimization_mode=request.optimization_mode,
+                estimated_cost_usd=0.0,
+                estimated_latency_ms=0.5,
+                planning_explanation=(
+                    "Cache hit: reused verified response from an identical live execution."
+                ),
+            )
+            if emit_stream:
+                stream_hub.publish(
+                    StreamEvent(
+                        type=StreamEventType.NODE_UPDATE,
+                        execution_id=execution_id,
+                        node=cache_node,
+                    )
+                )
+                if not defer_complete_event:
+                    stream_hub.publish(
+                        StreamEvent(
+                            type=StreamEventType.EXECUTION_COMPLETED, execution_id=execution_id
+                        )
+                    )
+                    stream_hub.finish(execution_id)
+            return ExecutionResponse(
+                execution_id=execution_id,
+                execution_mode=ExecutionMode.LIVE,
+                status=ExecutionStatus.COMPLETED,
+                termination_reason=TerminationReason.VERIFIED,
+                query=request.query,
+                optimization_mode=request.optimization_mode,
+                answer=cached.answer,
+                task_category=cached.task_category,
+                complexity_score=cached.complexity_score,
+                workflow=cache_graph,
+                models_used=["verified-response-cache"],
+                tools_used=["response_cache"],
+                verification=cached.verification,
+                token_usage=None,
+                cost_usd=0.0,
+                cost_is_estimate=False,
+                execution_time_ms=0.5,
+                escalation_count=0,
+                citations=[],
+                warnings=[
+                    "Cache hit: served verified answer from memory/SQLite without LLM spend."
+                ],
+                created_at=initial.created_at,
+            )
 
     budget = BudgetManager(limits)
     executor = GraphExecutor(registry=reg, settings=settings)
@@ -258,9 +336,7 @@ async def execute_pipeline(
         round(budget.spent_usd, 6) if budget.spent_usd > 0 or all_tokens is not None else None
     )
     exec_mode = (
-        ExecutionMode.MOCK
-        if (reg.is_mock_only() or ctx.has_mock_output)
-        else ExecutionMode.LIVE
+        ExecutionMode.MOCK if (reg.is_mock_only() or ctx.has_mock_output) else ExecutionMode.LIVE
     )
     warnings = list(dict.fromkeys(ctx.warnings))
     if exec_mode == ExecutionMode.MOCK:
@@ -308,7 +384,7 @@ async def execute_pipeline(
         created_at=initial.created_at,
     )
 
-    if emit_stream:
+    if emit_stream and not defer_complete_event:
         stream_hub.publish(
             StreamEvent(type=StreamEventType.EXECUTION_COMPLETED, execution_id=execution_id)
         )
@@ -344,8 +420,16 @@ async def start_background_execution(
                     session=bg_session,
                     existing_initial=planned,
                     emit_stream=True,
+                    defer_complete_event=True,
                 )
                 await asyncio.to_thread(repositories.save_execution, bg_session, result)
+                stream_hub.publish(
+                    StreamEvent(
+                        type=StreamEventType.EXECUTION_COMPLETED,
+                        execution_id=initial.execution_id,
+                    )
+                )
+                stream_hub.finish(initial.execution_id)
             except Exception as exc:
                 logger.error("Background execution failed", exc_info=exc)
                 failed = initial.model_copy(

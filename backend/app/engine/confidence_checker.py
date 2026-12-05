@@ -1,13 +1,17 @@
-"""Evidence-based verification. Never invents a percentage confidence score."""
+"""Evidence-based verification plus optional independent LLM cross-check."""
 
 from __future__ import annotations
 
 import math
 import re
 
-from app.core.constants import VerificationStatus
+from app.core.constants import ModelTier, VerificationStatus
+from app.engine.budget_manager import BudgetManager
+from app.engine.model_registry import ModelRegistry
+from app.providers.base import GenerationRequest
 from app.schemas.execution import Citation, VerificationCheck, VerificationReport
 from app.tools.calculator import extract_expression, safe_eval
+from app.utils.cost_calculator import estimate_cost_usd
 
 _NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
 _STOPWORDS = {
@@ -42,7 +46,6 @@ def verify_answer(
     checks: list[VerificationCheck] = []
     clean = (answer or "").strip()
 
-    # 1. Non-empty substantive answer check.
     if len(clean) < 2:
         checks.append(
             VerificationCheck(
@@ -60,7 +63,6 @@ def verify_answer(
         )
     )
 
-    # 2. Deterministic arithmetic recomputation check.
     expected_num = calc_expected
     if expected_num is None:
         expr = extract_expression(query)
@@ -92,7 +94,6 @@ def verify_answer(
             )
         )
 
-    # 3. Citation grounding check when document evidence was retrieved.
     if citations:
         ans_words = {
             w.lower() for w in re.findall(r"[a-zA-Z0-9]{3,}", clean) if w.lower() not in _STOPWORDS
@@ -118,7 +119,6 @@ def verify_answer(
             )
         )
 
-    # 4. Explicit format constraint check (e.g., yes/no).
     if "answer yes or no" in query.lower():
         has_yes_no = bool(re.search(r"\b(yes|no)\b", clean, re.IGNORECASE))
         checks.append(
@@ -133,6 +133,10 @@ def verify_answer(
             )
         )
 
+    return _combine_checks(checks)
+
+
+def _combine_checks(checks: list[VerificationCheck]) -> VerificationReport:
     statuses = {c.status for c in checks}
     if VerificationStatus.FAILED in statuses:
         overall = VerificationStatus.FAILED
@@ -140,5 +144,63 @@ def verify_answer(
         overall = VerificationStatus.INCONCLUSIVE
     else:
         overall = VerificationStatus.PASSED
-
     return VerificationReport(status=overall, checks=checks)
+
+
+async def run_independent_verifier(
+    *,
+    query: str,
+    answer: str,
+    primary_model_id: str | None,
+    registry: ModelRegistry,
+    budget: BudgetManager,
+) -> tuple[VerificationCheck | None, float | None]:
+    """Run a concise independent LLM cross-check in High Accuracy mode."""
+    models = [m for m in registry.list_models() if m.available and not m.is_mock]
+    if not models:
+        return None, None
+
+    # Prefer a different model than the generator (e.g., small verifying large or vice versa).
+    alternate = [m for m in models if m.model_id != primary_model_id]
+    verifier_info = (
+        alternate[0]
+        if alternate
+        else next((m for m in models if m.tier == ModelTier.SMALL), models[0])
+    )
+    if not budget.reserve(0.0004):
+        return None, None
+
+    actual_cost: float | None = None
+    try:
+        provider = registry.get(verifier_info.model_id)
+        prompt = (
+            f"Question: {query[:600]}\n\n"
+            f"Candidate Answer: {answer[:1200]}\n\n"
+            "Does the candidate answer directly and accurately address the question without "
+            "factual errors or internal contradictions? Reply on the first line with "
+            "'VERDICT: PASS' or 'VERDICT: FAIL', then one brief sentence."
+        )
+        res = await provider.generate(
+            GenerationRequest(
+                prompt=prompt,
+                system="You are a strict, concise answer verifier.",
+                max_output_tokens=100,
+                timeout_seconds=max(1.0, budget.remaining_timeout_ms / 1000.0),
+            )
+        )
+        actual_cost = estimate_cost_usd(verifier_info, res.token_usage)
+        first_line = res.text.strip().splitlines()[0].upper() if res.text.strip() else ""
+        passed = "PASS" in first_line and "FAIL" not in first_line
+        detail_text = res.text.strip().replace("\n", " ")[:220]
+        return (
+            VerificationCheck(
+                name="independent_verifier",
+                status=VerificationStatus.PASSED if passed else VerificationStatus.FAILED,
+                detail=f"[{verifier_info.model_id}] {detail_text}",
+            ),
+            actual_cost,
+        )
+    except Exception:
+        return None, None
+    finally:
+        budget.commit(0.0004, actual_cost)

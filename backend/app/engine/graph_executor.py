@@ -9,10 +9,20 @@ from dataclasses import dataclass, field
 import networkx as nx
 
 from app.core.config import Settings, get_settings
-from app.core.constants import NodeStatus, NodeType, StreamEventType, VerificationStatus
+from app.core.constants import (
+    NodeStatus,
+    NodeType,
+    OptimizationMode,
+    StreamEventType,
+    VerificationStatus,
+)
 from app.core.exceptions import ProviderUnavailableError
 from app.engine.budget_manager import BudgetManager
-from app.engine.confidence_checker import verify_answer
+from app.engine.confidence_checker import (
+    _combine_checks,
+    run_independent_verifier,
+    verify_answer,
+)
 from app.engine.model_registry import ModelRegistry, model_registry
 from app.providers.base import GenerationRequest, VisionProvider
 from app.providers.provider_factory import build_vision_provider
@@ -134,7 +144,7 @@ class GraphExecutor:
                 ):
                     await self._exec_llm(node, budget, ctx, timeout_s)
                 elif node.node_type == NodeType.VERIFICATION:
-                    self._exec_verification(node, ctx)
+                    await self._exec_verification(node, budget, ctx)
             except TimeoutError:
                 node.status = NodeStatus.FAILED
                 node.error = "Node execution timed out."
@@ -217,6 +227,11 @@ class GraphExecutor:
     async def _exec_llm(
         self, node: WorkflowNode, budget: BudgetManager, ctx: ExecutionContext, timeout_s: float
     ) -> None:
+        if self._registry.consume_fault_once(node.component_id):
+            raise ProviderUnavailableError(
+                f"Simulated fault on '{node.component_id}' triggered mid-execution."
+            )
+
         provider = self._registry.get(node.component_id)
         est_reserve = 0.0005 if provider.info.tier == "small" else 0.005
         if not budget.reserve(est_reserve):
@@ -224,7 +239,12 @@ class GraphExecutor:
             node.error = "Cost budget exhausted before LLM invocation."
             return
 
-        prompt_parts = [ctx.request.query]
+        prompt_parts: list[str] = []
+        if ctx.request.conversation_context:
+            prompt_parts.append(
+                f"[Conversation Context]:\n{ctx.request.conversation_context.strip()}"
+            )
+        prompt_parts.append(ctx.request.query)
         if ctx.calc_formatted is not None:
             prompt_parts.append(f"[Calculator Result]: {ctx.calc_formatted}")
         if ctx.citations:
@@ -264,13 +284,33 @@ class GraphExecutor:
         finally:
             budget.commit(est_reserve, actual_cost)
 
-    def _exec_verification(self, node: WorkflowNode, ctx: ExecutionContext) -> None:
+    async def _exec_verification(
+        self, node: WorkflowNode, budget: BudgetManager, ctx: ExecutionContext
+    ) -> None:
         report = verify_answer(
             query=ctx.request.query,
             answer=ctx.answer or "",
             citations=ctx.citations,
             calc_expected=ctx.calc_value,
         )
+        if (
+            ctx.request.optimization_mode == OptimizationMode.HIGH_ACCURACY
+            and report.status == VerificationStatus.PASSED
+            and ctx.answer
+        ):
+            primary_model = ctx.models_used[-1] if ctx.models_used else None
+            ind_check, ind_cost = await run_independent_verifier(
+                query=ctx.request.query,
+                answer=ctx.answer,
+                primary_model_id=primary_model,
+                registry=self._registry,
+                budget=budget,
+            )
+            if ind_check is not None:
+                report = _combine_checks([*report.checks, ind_check])
+                if ind_cost is not None:
+                    node.cost_usd = round(ind_cost, 6)
+
         ctx.verification = report
         ctx.tools_used.append("confidence_checker")
         node.status = (
