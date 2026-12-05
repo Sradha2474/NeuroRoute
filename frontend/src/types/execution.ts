@@ -40,6 +40,7 @@ export interface QueryRequest {
   max_cost_usd: number | null;
   timeout_seconds: number | null;
   max_escalations: number | null;
+  conversation_context?: string | null;
 }
 
 export interface UploadResponse {

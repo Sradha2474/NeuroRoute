@@ -29,6 +29,7 @@ class QueryRequest(BaseModel):
     max_cost_usd: float | None = Field(None, gt=0, le=MAX_COST_USD_CEILING)
     timeout_seconds: int | None = Field(None, gt=0, le=MAX_TIMEOUT_SECONDS)
     max_escalations: int | None = Field(None, ge=0, le=MAX_ESCALATIONS_CEILING)
+    conversation_context: str | None = Field(None, max_length=4000)
 
     @field_validator("query")
     @classmethod
