@@ -1,16 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { executionStreamUrl } from "../services/executionService";
 import type { StreamEvent, StreamEventType, WorkflowGraph, WorkflowNode } from "../types/workflow";
 
 export type StreamState = "idle" | "streaming" | "done" | "error";
 
 /**
- * Overlays node updates from SSE onto a graph.
- * Phase 0: the backend replays a finished execution; Phase 3 makes this live.
+ * Overlays live or replayed node updates from SSE onto a workflow graph.
  */
-export function useWorkflowStream(executionId: string | null, graph: WorkflowGraph | null) {
+export function useWorkflowStream(
+  executionId: string | null,
+  graph: WorkflowGraph | null,
+  onCompleted?: (executionId: string) => void,
+) {
   const [updates, setUpdates] = useState<Record<string, WorkflowNode>>({});
   const [state, setState] = useState<StreamState>("idle");
+  const onCompletedRef = useRef(onCompleted);
+  onCompletedRef.current = onCompleted;
 
   useEffect(() => {
     setUpdates({});
@@ -30,7 +35,8 @@ export function useWorkflowStream(executionId: string | null, graph: WorkflowGra
     });
     on("execution_completed", () => {
       setState("done");
-      source.close(); // Otherwise EventSource reconnects and replays forever.
+      source.close();
+      onCompletedRef.current?.(executionId);
     });
     source.onerror = () => {
       setState("error");
