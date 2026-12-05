@@ -21,8 +21,12 @@ class ComplexityEstimate:
     reasons: tuple[str, ...]
 
 
-def estimate_complexity(query: str, analysis: AnalysisResult) -> ComplexityEstimate:
-    """Compute a deterministic complexity score from transparent weighted features."""
+def estimate_complexity(
+    query: str,
+    analysis: AnalysisResult,
+    learned_prob: float | None = None,
+) -> ComplexityEstimate:
+    """Compute a deterministic complexity score, blended with scikit-learn when trained."""
     score = 0.12
     reasons: list[str] = ["base:0.12"]
 
@@ -55,5 +59,12 @@ def estimate_complexity(query: str, analysis: AnalysisResult) -> ComplexityEstim
         score += 0.16
         reasons.append("category_reasoning:+0.16")
 
-    bounded = round(min(1.0, max(0.0, score)), 4)
+    heuristic = min(1.0, max(0.0, score))
+    if learned_prob is not None:
+        blended = (0.55 * heuristic) + (0.45 * learned_prob)
+        reasons.append(f"learned_sklearn:{learned_prob:.2f}")
+        bounded = round(min(1.0, max(0.0, blended)), 4)
+    else:
+        bounded = round(heuristic, 4)
+
     return ComplexityEstimate(score=bounded, reasons=tuple(reasons))
