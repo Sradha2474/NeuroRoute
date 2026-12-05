@@ -16,24 +16,40 @@ export default function ComparisonChart({
   const hasData = data.some((d) => d.value !== null);
   return (
     <section className="panel">
-      <h2 className="mb-3 text-sm font-medium">{title}</h2>
+      <h2 className="mb-4 text-sm font-medium text-ink">{title}</h2>
       {hasData ? (
         <div className="h-56">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data}>
-              <CartesianGrid stroke="var(--color-line)" vertical={false} />
-              <XAxis dataKey="label" stroke="var(--color-muted)" fontSize={12} />
-              <YAxis stroke="var(--color-muted)" fontSize={12} />
-              <Tooltip
-                cursor={{ fill: "var(--color-raised)" }}
-                contentStyle={{ background: "var(--color-panel)", borderColor: "var(--color-line)" }}
+              <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
+              <XAxis
+                dataKey="label"
+                stroke="#94a3b8"
+                fontSize={12}
+                tickLine={false}
+                axisLine={{ stroke: "rgba(255,255,255,0.1)" }}
               />
-              <Bar dataKey="value" name={title} fill="var(--color-accent)" />
+              <YAxis
+                stroke="#94a3b8"
+                fontSize={12}
+                tickLine={false}
+                axisLine={{ stroke: "rgba(255,255,255,0.1)" }}
+              />
+              <Tooltip
+                cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                contentStyle={{
+                  background: "#0f1218",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  borderRadius: "8px",
+                  fontSize: "12px",
+                }}
+              />
+              <Bar dataKey="value" name={title} fill="#38bdf8" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       ) : (
-        <div className="flex h-56 items-center justify-center text-sm text-muted">
+        <div className="flex h-56 items-center justify-center rounded-lg border border-dashed border-line text-sm text-muted">
           No measured results yet.
         </div>
       )}
