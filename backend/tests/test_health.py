@@ -94,6 +94,10 @@ def test_upload_and_pdf_rag_query(client):
     assert up.status_code == 201
     att = up.json()
 
+    listed_uploads = client.get("/api/v1/uploads")
+    assert listed_uploads.status_code == 200
+    assert any(item["file_id"] == att["file_id"] for item in listed_uploads.json()["items"])
+
     q = client.post(
         "/api/v1/query",
         json={
@@ -119,3 +123,25 @@ def test_upload_validation(client):
     assert post("script.exe", b"MZ").status_code == 415
     assert post("fake.pdf", b"not a pdf").status_code == 415
     assert post("big.pdf", b"%PDF-" + b"0" * (1024 * 1024)).status_code == 413
+
+
+def test_fault_injection_triggers_escalation_and_stats_update(client):
+    fault = client.post("/api/v1/models/mock-small/fault-once")
+    assert fault.status_code == 200 and fault.json()["fault_armed"] is True
+
+    res = client.post(
+        "/api/v1/query",
+        json={"query": "What is the capital of India?", "max_escalations": 1},
+    ).json()
+    assert res["status"] == "completed"
+    assert res["escalation_count"] == 1
+    assert "mock-large" in res["models_used"]
+
+    # Restore availability after simulated fault marked mock-small unavailable.
+    restored = client.post("/api/v1/models/mock-small/availability", json={"available": True})
+    assert restored.status_code == 200 and restored.json()["available"] is True
+
+    stats = client.get("/api/v1/executions/stats")
+    assert stats.status_code == 200
+    assert stats.json()["total_executions"] >= 1
+    assert stats.json()["escalated_executions"] >= 1
