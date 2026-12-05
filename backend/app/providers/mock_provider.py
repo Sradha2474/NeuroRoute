@@ -57,9 +57,7 @@ def _build_mock_answer(prompt: str, tier: ModelTier) -> str:
             return f"{MOCK_PREFIX} Based on the retrieved document evidence: {excerpt}"
 
     if "[vision output]" in lower:
-        match = re.search(
-            r"\[Vision Output\]:\s*(.+?)(?:\n\n|\Z)", prompt, re.IGNORECASE | re.S
-        )
+        match = re.search(r"\[Vision Output\]:\s*(.+?)(?:\n\n|\Z)", prompt, re.IGNORECASE | re.S)
         if match:
             return f"{MOCK_PREFIX} Image analysis summary: {match.group(1).strip()}"
 
@@ -75,9 +73,7 @@ def _build_mock_answer(prompt: str, tier: ModelTier) -> str:
     if "bloops" in lower and "razzies" in lower and "lazzies" in lower:
         if tier == ModelTier.SMALL:
             return f"{MOCK_PREFIX} Possibly, depending on set overlap."
-        return (
-            f"{MOCK_PREFIX} yes — by transitivity (bloops subset of razzies subset of lazzies)."
-        )
+        return f"{MOCK_PREFIX} yes — by transitivity (bloops subset of razzies subset of lazzies)."
 
     if expr := extract_expression(prompt):
         try:
@@ -90,11 +86,11 @@ def _build_mock_answer(prompt: str, tier: ModelTier) -> str:
 
     if tier == ModelTier.LARGE:
         return (
-            f"{MOCK_PREFIX} Detailed {tier.value}-tier mock response for: \"{prompt[:120]}\". "
+            f'{MOCK_PREFIX} Detailed {tier.value}-tier mock response for: "{prompt[:120]}". '
             "Add an API key or local endpoint in backend/.env for live model generation."
         )
     return (
-        f"{MOCK_PREFIX} Fast {tier.value}-tier mock response for: \"{prompt[:120]}\". "
+        f'{MOCK_PREFIX} Fast {tier.value}-tier mock response for: "{prompt[:120]}". '
         "Add an API key or local endpoint in backend/.env for live model generation."
     )
 
