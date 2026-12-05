@@ -12,6 +12,11 @@ os.environ["UPLOAD_DIR"] = f"{_TMP}/uploads"
 os.environ["ENABLE_MOCK_EXECUTION"] = "true"
 os.environ["MAX_UPLOAD_MB"] = "1"
 os.environ["CORS_ORIGINS"] = "http://localhost:5173"
+# Ensure tests run deterministically with mock providers regardless of local .env keys.
+os.environ["LLM_API_KEY"] = ""
+os.environ["SMALL_LLM_API_KEY"] = ""
+os.environ["LARGE_LLM_API_KEY"] = ""
+os.environ["VISION_LLM_API_KEY"] = ""
 
 
 @pytest.fixture

@@ -2,7 +2,6 @@
 
 import pytest
 
-from app.core.exceptions import NotImplementedFeatureError
 from app.engine.budget_manager import BudgetLimits, BudgetManager
 from app.schemas.model import ModelInfo
 from app.schemas.workflow import TokenUsage
@@ -27,11 +26,12 @@ def test_cost_from_registry_prices():
     assert estimate_cost_usd(model, usage) == pytest.approx(1.0)
 
 
-def test_placeholder_fails_loudly():
-    manager = BudgetManager(BudgetLimits(0.01, 10, 1))
-    with pytest.raises(NotImplementedFeatureError):
-        manager.can_afford(0.001, 100)
-
-
-@pytest.mark.skip(reason="Phase 1: budget manager not implemented")
-def test_never_exceeds_cost_ceiling(): ...
+def test_never_exceeds_cost_ceiling():
+    manager = BudgetManager(BudgetLimits(max_cost_usd=0.01, timeout_seconds=10, max_escalations=1))
+    assert manager.can_afford(0.006, 100)
+    assert manager.reserve(0.006)
+    assert not manager.can_afford(0.006, 100)
+    assert not manager.reserve(0.006)
+    manager.commit(0.006, 0.005)
+    assert manager.remaining_cost_usd == pytest.approx(0.005)
+    assert manager.can_afford(0.005, 100)

@@ -1,4 +1,6 @@
-"""API smoke tests: health, CORS, mock execution, history, stream, uploads, 501s."""
+"""API integration tests: health, CORS, query, live SSE, feedback, benchmarks, uploads."""
+
+import pymupdf
 
 
 def test_health(client):
@@ -19,12 +21,14 @@ def test_models_are_labelled_mock(client):
     assert items and all(m["is_mock"] for m in items)
 
 
-def test_mock_execution_round_trip(client):
-    created = client.post("/api/v1/query", json={"query": "What is 2 + 2?"}).json()
+def test_query_round_trip_with_calculator_and_verification(client):
+    created = client.post("/api/v1/query", json={"query": "What is 17 * 24 + 9?"}).json()
     assert created["execution_mode"] == "mock"
-    assert created["answer"].startswith("[MOCK]")
-    assert created["verification"]["status"] == "not_run"
-    assert created["cost_usd"] is None and created["token_usage"] is None
+    assert created["task_category"] == "math"
+    assert "417" in created["answer"]
+    assert created["verification"]["status"] == "passed"
+    assert "calculator" in created["tools_used"]
+    assert created["cost_usd"] is not None and created["token_usage"] is not None
 
     execution_id = created["execution_id"]
     stored = client.get(f"/api/v1/executions/{execution_id}").json()
@@ -34,8 +38,39 @@ def test_mock_execution_round_trip(client):
 
     stream = client.get(f"/api/v1/executions/{execution_id}/stream")
     assert stream.headers["content-type"].startswith("text/event-stream")
-    assert stream.text.count("event: node_update") == 2
+    assert "event: node_update" in stream.text
     assert "event: execution_completed" in stream.text
+
+
+def test_live_async_query_returns_202_and_streams(client):
+    res = client.post("/api/v1/query?live=true", json={"query": "What is 8 + 5?"})
+    assert res.status_code == 202
+    body = res.json()
+    assert body["status"] == "queued"
+    stream = client.get(f"/api/v1/executions/{body['execution_id']}/stream")
+    assert "event: execution_completed" in stream.text
+    final = client.get(f"/api/v1/executions/{body['execution_id']}").json()
+    assert final["status"] == "completed"
+    assert "13" in final["answer"]
+
+
+def test_feedback_and_benchmark_endpoints_persist(client):
+    execution = client.post("/api/v1/query", json={"query": "What is 2 + 2?"}).json()
+    fb = client.post(
+        f"/api/v1/executions/{execution['execution_id']}/feedback",
+        json={"rating": 1, "known_correct": True, "comment": "Exact"},
+    )
+    assert fb.status_code == 200
+    assert fb.json()["status"] == "recorded"
+
+    run = client.post("/api/v1/benchmark/run", json={"dataset": "sample_queries"})
+    assert run.status_code == 200
+    run_data = run.json()
+    assert run_data["provenance"] == "mock"
+    assert len(run_data["metrics"]) == 3
+
+    results = client.get("/api/v1/benchmark/results").json()
+    assert len(results["runs"]) >= 1
 
 
 def test_query_validation_uses_error_envelope(client):
@@ -49,16 +84,29 @@ def test_unknown_execution_is_404(client):
     assert client.get("/api/v1/executions/nope").json()["error"]["code"] == "not_found"
 
 
-def test_unimplemented_endpoints_return_501(client):
-    run = client.post("/api/v1/benchmark/run", json={})
-    assert run.status_code == 501
-    assert run.json()["error"]["code"] == "not_implemented"
-    execution = client.post("/api/v1/query", json={"query": "hi"}).json()
-    feedback = client.post(
-        f"/api/v1/executions/{execution['execution_id']}/feedback", json={"rating": 1}
-    )
-    assert feedback.status_code == 501
-    assert client.get("/api/v1/benchmark/results").json() == {"runs": []}
+def test_upload_and_pdf_rag_query(client):
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "NeuroRoute routes queries dynamically using DAG optimization.")
+    pdf_bytes = doc.tobytes()
+
+    up = client.post("/api/v1/upload", files={"file": ("arch.pdf", pdf_bytes)})
+    assert up.status_code == 201
+    att = up.json()
+
+    q = client.post(
+        "/api/v1/query",
+        json={
+            "query": "How does NeuroRoute route queries according to the attached document?",
+            "attachments": [
+                {"file_id": att["file_id"], "kind": "pdf", "filename": att["filename"]}
+            ],
+        },
+    ).json()
+    assert q["task_category"] == "document_qa"
+    assert "rag_engine" in q["tools_used"]
+    assert len(q["citations"]) >= 1
+    assert "DAG optimization" in q["citations"][0]["snippet"]
 
 
 def test_upload_validation(client):
