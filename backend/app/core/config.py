@@ -30,6 +30,28 @@ class Settings(BaseSettings):
     default_timeout_seconds: int = Field(60, gt=0, le=MAX_TIMEOUT_SECONDS)
     default_max_escalations: int = Field(1, ge=0, le=MAX_ESCALATIONS_CEILING)
 
+    # Optional vendor-neutral OpenAI-compatible provider configuration.
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+
+    small_llm_model: str | None = None
+    small_llm_base_url: str | None = None
+    small_llm_api_key: str | None = None
+    small_llm_input_cost_per_1k: float | None = Field(None, ge=0)
+    small_llm_output_cost_per_1k: float | None = Field(None, ge=0)
+
+    large_llm_model: str | None = None
+    large_llm_base_url: str | None = None
+    large_llm_api_key: str | None = None
+    large_llm_input_cost_per_1k: float | None = Field(None, ge=0)
+    large_llm_output_cost_per_1k: float | None = Field(None, ge=0)
+
+    vision_llm_model: str | None = None
+    vision_llm_base_url: str | None = None
+    vision_llm_api_key: str | None = None
+    vision_llm_input_cost_per_1k: float | None = Field(None, ge=0)
+    vision_llm_output_cost_per_1k: float | None = Field(None, ge=0)
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

@@ -10,3 +10,4 @@ networkx>=3.3,<4
 scikit-learn>=1.5,<2
 # PyMuPDF is AGPL-3.0 / commercial dual-licensed. See docs/architecture.md.
 pymupdf>=1.25,<2
+httpx>=0.27,<1
