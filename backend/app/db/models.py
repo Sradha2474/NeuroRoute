@@ -70,3 +70,13 @@ class FeedbackRecord(Base):
     rating: Mapped[int]
     known_correct: Mapped[bool | None]
     comment: Mapped[str | None] = mapped_column(Text)
+
+
+class BenchmarkRunRecord(Base):
+    __tablename__ = "benchmark_runs"
+
+    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    dataset: Mapped[str] = mapped_column(String(64), index=True)
+    provenance: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(default=_now, index=True)
+    run_json: Mapped[dict] = mapped_column(JSON)
