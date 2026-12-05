@@ -1,5 +1,5 @@
 import { SendHorizontal } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import type { AttachmentRef, QueryRequest } from "../../types/execution";
 import BudgetSelector, { type BudgetSettings } from "./BudgetSelector";
 import FileUpload from "./FileUpload";
@@ -7,9 +7,23 @@ import FileUpload from "./FileUpload";
 interface Props {
   disabled: boolean;
   onSubmit: (request: QueryRequest) => Promise<boolean>;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-export default function ChatInput({ disabled, onSubmit }: Props) {
+const SAMPLE_PROMPTS = [
+  { label: "17 × 24 + 9", text: "What is 17 * 24 + 9?" },
+  {
+    label: "Compound interest",
+    text: "What is the compound amount on 10000 at 5% per year for 3 years, compounded annually?",
+  },
+  {
+    label: "Syllogism logic",
+    text: "All bloops are razzies and all razzies are lazzies. Are all bloops necessarily lazzies? Answer yes or no.",
+  },
+  { label: "Capital of India", text: "What is the capital of India?" },
+];
+
+export default function ChatInput({ disabled, onSubmit, inputRef }: Props) {
   const [query, setQuery] = useState("");
   const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
   const [budget, setBudget] = useState<BudgetSettings>({
@@ -19,35 +33,73 @@ export default function ChatInput({ disabled, onSubmit }: Props) {
     max_escalations: null,
   });
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!query.trim()) return;
-    // Keep the draft if the request fails.
+  async function submit() {
+    if (disabled || !query.trim()) return;
     if (await onSubmit({ query, attachments, ...budget })) {
       setQuery("");
       setAttachments([]);
     }
   }
 
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    await submit();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      void submit();
+    }
+  }
+
   return (
-    <form onSubmit={handleSubmit} className="panel space-y-3">
+    <form onSubmit={handleSubmit} className="panel space-y-4">
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium text-muted">Try a sample prompt</span>
+        <div className="flex flex-wrap gap-1.5">
+          {SAMPLE_PROMPTS.map((sample) => (
+            <button
+              key={sample.label}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setQuery(sample.text);
+                inputRef?.current?.focus();
+              }}
+              className="cursor-pointer rounded-full border border-line bg-canvas px-3 py-1 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink disabled:opacity-40"
+            >
+              {sample.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <textarea
-        className="field min-h-24 resize-y"
+        id="query-textarea"
+        ref={inputRef}
+        className="field min-h-28 resize-y text-sm leading-relaxed"
         aria-label="Query"
-        placeholder="Ask a question…"
+        placeholder="Ask anything, test math expressions, or attach a PDF / image…"
         maxLength={8000}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={handleKeyDown}
       />
+
       <FileUpload attachments={attachments} onChange={setAttachments} />
       <BudgetSelector value={budget} onChange={setBudget} />
-      <button
-        type="submit"
-        disabled={disabled || !query.trim()}
-        className="flex items-center gap-2 rounded-md bg-accent-strong px-4 py-2 text-sm font-medium disabled:opacity-40"
-      >
-        <SendHorizontal className="size-4" /> Run
-      </button>
+
+      <div className="flex items-center justify-between border-t border-line pt-4">
+        <span className="text-xs text-muted">Press Ctrl + Enter to run</span>
+        <button
+          type="submit"
+          disabled={disabled || !query.trim()}
+          className="flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-sky-300 disabled:opacity-40"
+        >
+          <SendHorizontal className="size-4" /> Run Query
+        </button>
+      </div>
     </form>
   );
 }

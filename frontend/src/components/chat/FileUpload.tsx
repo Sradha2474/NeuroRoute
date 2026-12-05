@@ -35,8 +35,8 @@ export default function FileUpload({ attachments, onChange }: Props) {
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-line px-2 py-1.5 text-muted focus-within:border-accent hover:text-ink">
-        <Paperclip className="size-3.5" /> {busy ? "Uploading…" : "PDF or image"}
+      <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-muted transition-colors focus-within:border-accent hover:border-white/20 hover:text-ink">
+        <Paperclip className="size-3.5 text-accent" /> {busy ? "Uploading…" : "Attach PDF or image"}
         <input
           type="file"
           className="sr-only"
@@ -46,10 +46,14 @@ export default function FileUpload({ attachments, onChange }: Props) {
         />
       </label>
       {attachments.map((item) => (
-        <span key={item.file_id} className="flex items-center gap-1 rounded bg-raised px-2 py-1">
+        <span
+          key={item.file_id}
+          className="flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-ink"
+        >
           {item.filename}
           <button
             type="button"
+            className="cursor-pointer text-muted hover:text-ink"
             aria-label={`Remove ${item.filename}`}
             onClick={() => onChange(attachments.filter((a) => a.file_id !== item.file_id))}
           >

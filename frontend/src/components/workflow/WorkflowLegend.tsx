@@ -4,10 +4,10 @@ import { formatLabel } from "../../utils/formatters";
 export const STATUS_STYLES: Record<NodeStatus, { border: string; dot: string }> = {
   pending: { border: "border-line", dot: "bg-muted" },
   running: { border: "border-accent", dot: "bg-accent animate-pulse" },
-  completed: { border: "border-good/60", dot: "bg-good" },
-  failed: { border: "border-bad", dot: "bg-bad" },
-  skipped: { border: "border-line border-dashed", dot: "bg-line" },
-  escalated: { border: "border-warn", dot: "bg-warn" },
+  completed: { border: "border-good/50", dot: "bg-good" },
+  failed: { border: "border-bad/70", dot: "bg-bad" },
+  skipped: { border: "border-line border-dashed", dot: "bg-zinc-600" },
+  escalated: { border: "border-warn/60", dot: "bg-warn" },
 };
 
 export default function WorkflowLegend() {
