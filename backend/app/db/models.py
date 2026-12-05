@@ -80,3 +80,13 @@ class BenchmarkRunRecord(Base):
     provenance: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(default=_now, index=True)
     run_json: Mapped[dict] = mapped_column(JSON)
+
+
+class UploadedDocumentRecord(Base):
+    __tablename__ = "uploaded_documents"
+
+    file_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    filename: Mapped[str] = mapped_column(String(255))
+    size_bytes: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(default=_now, index=True)

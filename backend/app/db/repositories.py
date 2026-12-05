@@ -7,15 +7,18 @@ from datetime import UTC
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.core.constants import ExecutionMode, VerificationStatus
 from app.db.models import (
     BenchmarkRunRecord,
     ExecutionRecord,
     FeedbackRecord,
     NodeExecutionRecord,
+    UploadedDocumentRecord,
 )
 from app.schemas.benchmark import BenchmarkRun
 from app.schemas.execution import ExecutionResponse, ExecutionSummary
 from app.schemas.feedback import FeedbackRequest
+from app.schemas.query import UploadResponse
 
 
 def save_execution(session: Session, response: ExecutionResponse) -> None:
@@ -145,3 +148,92 @@ def list_benchmark_runs(session: Session, limit: int = 20) -> list[BenchmarkRun]
         select(BenchmarkRunRecord).order_by(BenchmarkRunRecord.created_at.desc()).limit(limit)
     )
     return [BenchmarkRun.model_validate(r.run_json) for r in rows]
+
+
+def get_execution_stats(
+    session: Session,
+    large_input_cost_per_1k: float = 0.00015,
+    large_output_cost_per_1k: float = 0.00060,
+) -> dict:
+    """Compute live/mock totals, verification pass rate, escalations, and baseline savings."""
+    rows = list(session.scalars(select(ExecutionRecord)))
+    total = len(rows)
+    if total == 0:
+        return {
+            "total_executions": 0,
+            "live_executions": 0,
+            "mock_executions": 0,
+            "verified_passed": 0,
+            "escalated_executions": 0,
+            "total_cost_usd": 0.0,
+            "estimated_large_baseline_cost_usd": 0.0,
+            "estimated_savings_usd": 0.0,
+            "mean_latency_ms": None,
+        }
+
+    live = sum(1 for r in rows if r.execution_mode == ExecutionMode.LIVE)
+    mock = total - live
+    passed = sum(1 for r in rows if r.verification_status == VerificationStatus.PASSED)
+    escalated = sum(1 for r in rows if r.escalation_count > 0)
+    costs = [r.cost_usd for r in rows if r.cost_usd is not None]
+    total_cost = round(sum(costs), 6)
+
+    baseline_total = 0.0
+    for r in rows:
+        if r.input_tokens is not None and r.output_tokens is not None:
+            est = (
+                r.input_tokens * large_input_cost_per_1k
+                + r.output_tokens * large_output_cost_per_1k
+            ) / 1000.0
+            baseline_total += max(est, r.cost_usd or 0.0)
+        elif r.cost_usd == 0.0:
+            baseline_total += (
+                100 * large_input_cost_per_1k + 80 * large_output_cost_per_1k
+            ) / 1000.0
+        elif r.cost_usd is not None:
+            baseline_total += r.cost_usd
+
+    latencies = [r.latency_ms for r in rows if r.latency_ms is not None]
+    mean_lat = round(sum(latencies) / len(latencies), 2) if latencies else None
+    savings = round(max(0.0, baseline_total - total_cost), 6)
+
+    return {
+        "total_executions": total,
+        "live_executions": live,
+        "mock_executions": mock,
+        "verified_passed": passed,
+        "escalated_executions": escalated,
+        "total_cost_usd": total_cost,
+        "estimated_large_baseline_cost_usd": round(baseline_total, 6),
+        "estimated_savings_usd": savings,
+        "mean_latency_ms": mean_lat,
+    }
+
+
+def save_upload_record(session: Session, upload: UploadResponse) -> None:
+    session.add(
+        UploadedDocumentRecord(
+            file_id=upload.file_id,
+            kind=upload.kind,
+            filename=upload.filename,
+            size_bytes=upload.size_bytes,
+        )
+    )
+    session.commit()
+
+
+def list_upload_records(session: Session, limit: int = 20) -> list[UploadResponse]:
+    rows = session.scalars(
+        select(UploadedDocumentRecord)
+        .order_by(UploadedDocumentRecord.created_at.desc())
+        .limit(limit)
+    )
+    return [
+        UploadResponse(
+            file_id=r.file_id,
+            kind=r.kind,
+            filename=r.filename,
+            size_bytes=r.size_bytes,
+        )
+        for r in rows
+    ]

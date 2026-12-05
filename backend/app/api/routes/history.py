@@ -1,15 +1,39 @@
-"""Execution history and feedback."""
+"""Execution history, aggregate ROI stats, and feedback."""
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.constants import ModelTier
 from app.db import repositories
 from app.db.database import get_session
+from app.engine import learning_engine
+from app.engine.model_registry import model_registry
 from app.schemas.execution import ExecutionList, ExecutionResponse
 from app.schemas.feedback import FeedbackRequest
 from app.services import execution_service, feedback_service
 
 router = APIRouter(prefix="/executions", tags=["executions"])
+
+
+@router.get("/learning")
+def get_learning_status(session: Session = Depends(get_session)) -> dict:
+    return learning_engine.get_learning_summary(session=session)
+
+
+@router.get("/stats")
+def get_stats(session: Session = Depends(get_session)) -> dict:
+    large = model_registry.find_by_tier(ModelTier.LARGE, only_available=False)
+    in_cost = (
+        large[0].input_cost_per_1k_usd
+        if large and large[0].input_cost_per_1k_usd is not None
+        else 0.00015
+    )
+    out_cost = (
+        large[0].output_cost_per_1k_usd
+        if large and large[0].output_cost_per_1k_usd is not None
+        else 0.00060
+    )
+    return repositories.get_execution_stats(session, in_cost, out_cost)
 
 
 @router.get("", response_model=ExecutionList)
