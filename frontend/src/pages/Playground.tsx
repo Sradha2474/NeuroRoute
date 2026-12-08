@@ -1,8 +1,9 @@
-import { Power, Trash2, ZapOff } from "lucide-react";
+import { History, Power, Trash2, ZapOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import MetricCard from "../components/analytics/MetricCard";
 import ChatInput from "../components/chat/ChatInput";
 import ChatMessage from "../components/chat/ChatMessage";
+import HistorySidebar from "../components/chat/HistorySidebar";
 import ErrorState from "../components/common/ErrorState";
 import LoadingState from "../components/common/LoadingState";
 import Header from "../components/layout/Header";
@@ -13,26 +14,39 @@ import { useWorkflowStream } from "../hooks/useWorkflowStream";
 import {
   getExecutionStats,
   injectModelFaultOnce,
+  listExecutions,
   listModels,
   listUploads,
   setModelAvailability,
   type ExecutionStats,
 } from "../services/executionService";
-import type { AttachmentRef, ExecutionResponse, QueryRequest } from "../types/execution";
+import type {
+  AttachmentRef,
+  ExecutionResponse,
+  ExecutionSummary,
+  QueryRequest,
+} from "../types/execution";
 import type { ModelInfo } from "../types/models";
 import { formatCost, formatDuration, formatLabel } from "../utils/formatters";
 
 export default function Playground() {
-  const { execution, loading, error, run, refresh } = useExecution();
+  const { execution, loading, error, run, refresh, selectExecution, clearExecution } =
+    useExecution();
   const [thread, setThread] = useState<ExecutionResponse[]>([]);
   const [useThreadContext, setUseThreadContext] = useState(true);
   const [recentFiles, setRecentFiles] = useState<AttachmentRef[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [armedFaults, setArmedFaults] = useState<Record<string, boolean>>({});
   const [stats, setStats] = useState<ExecutionStats | null>(null);
+  const [historyItems, setHistoryItems] = useState<ExecutionSummary[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const loadedExecIds = useRef<Set<string>>(new Set());
 
   const loadMeta = useCallback(() => {
     listModels()
@@ -48,6 +62,13 @@ export default function Playground() {
     getExecutionStats()
       .then(setStats)
       .catch(() => setStats(null));
+    listExecutions(60, 0)
+      .then((res) => {
+        setHistoryItems(res.items);
+        setHistoryTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingHistory(false));
   }, []);
 
   useEffect(() => {
@@ -78,7 +99,11 @@ export default function Playground() {
         ? prev.map((item) => (item.execution_id === execution.execution_id ? execution : item))
         : [execution, ...prev];
     });
-  }, [execution]);
+    if (!loadedExecIds.current.has(execution.execution_id)) {
+      loadedExecIds.current.add(execution.execution_id);
+      loadMeta();
+    }
+  }, [execution, loadMeta]);
 
   async function handleRun(req: QueryRequest): Promise<boolean> {
     let contextStr: string | null = null;
@@ -91,6 +116,20 @@ export default function Playground() {
         .slice(0, 3800);
     }
     return run({ ...req, conversation_context: contextStr });
+  }
+
+  async function handleSelectHistory(executionId: string) {
+    loadedExecIds.current.add(executionId);
+    const loaded = await selectExecution(executionId);
+    if (loaded) {
+      setThread([loaded]);
+    }
+  }
+
+  function handleNewQuery() {
+    clearExecution();
+    setThread([]);
+    setTimeout(() => inputRef.current?.focus(), 60);
   }
 
   async function toggleModel(model: ModelInfo) {
@@ -115,28 +154,51 @@ export default function Playground() {
       <HeroSection onStartQuery={focusWorkspace} />
       <div className="border-t border-line">
         <Header showNav />
-        <main className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-8">
-          <div
-            ref={workspaceRef}
-            id="playground-workspace"
-            className="flex flex-wrap items-end justify-between gap-4"
-          >
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-ink">AI Playground</h1>
-              <p className="mt-1 text-sm text-muted">
-                Send a prompt to dynamically plan, execute, verify, and cache an inference DAG.
-              </p>
+        <div className="flex min-h-[calc(100vh-57px)]">
+          <HistorySidebar
+            items={historyItems}
+            total={historyTotal}
+            activeId={displayed?.execution_id ?? null}
+            collapsed={sidebarCollapsed}
+            mobileOpen={mobileHistoryOpen}
+            loadingHistory={loadingHistory}
+            onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+            onCloseMobile={() => setMobileHistoryOpen(false)}
+            onNewQuery={handleNewQuery}
+            onSelect={handleSelectHistory}
+          />
+          <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 space-y-6 p-4 md:p-8">
+            <div
+              ref={workspaceRef}
+              id="playground-workspace"
+              className="flex flex-wrap items-end justify-between gap-4"
+            >
+              <div className="flex items-start gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMobileHistoryOpen(true)}
+                  aria-label="Open search history"
+                  className="mt-1 flex size-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-panel text-muted hover:text-ink lg:hidden"
+                >
+                  <History className="size-4" />
+                </button>
+                <div>
+                  <h1 className="text-2xl font-semibold tracking-tight text-ink">AI Playground</h1>
+                  <p className="mt-1 text-sm text-muted">
+                    Send a prompt to dynamically plan, execute, verify, and cache an inference DAG.
+                  </p>
+                </div>
+              </div>
+              {thread.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleNewQuery}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs text-muted hover:text-ink"
+                >
+                  <Trash2 className="size-3.5" /> Clear thread ({thread.length})
+                </button>
+              )}
             </div>
-            {thread.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setThread([])}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs text-muted hover:text-ink"
-              >
-                <Trash2 className="size-3.5" /> Clear thread ({thread.length})
-              </button>
-            )}
-          </div>
 
           {stats && stats.total_executions > 0 && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -248,6 +310,7 @@ export default function Playground() {
             </div>
           </div>
         </main>
+        </div>
       </div>
     </div>
   );
